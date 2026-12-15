@@ -170,17 +170,17 @@ int hddGetFilesystemList(t_hddFilesystem hddFs[], int maxEntries)
 		if((dirEnt.name[0] == '_') && (dirEnt.name[1] == '_'))
 		{
 			hddFs[count].fileSystemGroup = FS_GROUP_SYSTEM;
-			strcpy(hddFs[count].name, &dirEnt.name[2]);
+			strlcpy(hddFs[count].name, &dirEnt.name[2], sizeof(hddFs[count].name));
 		}
 		else if(dirEnt.name[0] == FS_COMMON_PREFIX)
 		{
 			hddFs[count].fileSystemGroup = FS_GROUP_COMMON;
-			strcpy(hddFs[count].name, &dirEnt.name[1]);
+			strlcpy(hddFs[count].name, &dirEnt.name[1], sizeof(hddFs[count].name));
 		}
 		else
 		{
 			hddFs[count].fileSystemGroup = FS_GROUP_APPLICATION;
-			strcpy(hddFs[count].name, dirEnt.name);
+			strlcpy(hddFs[count].name, dirEnt.name, sizeof(hddFs[count].name));
 		}
 
 #ifdef	_OMIT_SYSTEM_PARTITION
@@ -210,7 +210,8 @@ int hddGetFilesystemList(t_hddFilesystem hddFs[], int maxEntries)
 		for(i = 0, size = 0; (unsigned int)i < dirEnt.stat.private_0 + 1; i++)
 		{
 			rv = fileXioIoctl2(partitionFd, HIOCGETSIZE, &i, 4, NULL, 0);
-			size += (u32)rv / 2048; //Equal to, but avoids overflows of: rv * 512 / 1024 / 1024;
+			if(rv > 0)
+                size += (u32)rv / 2048; //Equal to, but avoids overflows of: rv * 512 / 1024 / 1024;
 		}
 
 		fileXioClose(partitionFd);
@@ -230,7 +231,7 @@ int hddGetFilesystemList(t_hddFilesystem hddFs[], int maxEntries)
 				zoneFree = fileXioDevctl("pfs0:", PDIOC_ZONEFREE, NULL, 0, NULL, 0);
 				zoneSize = fileXioDevctl("pfs0:", PDIOC_ZONESZ, NULL, 0, NULL, 0);
 
-				hddFs[count].freeSpace = zoneFree * zoneSize / 1024 / 1024;
+				hddFs[count].freeSpace = (u32)(((u64)zoneFree * zoneSize) / 1024 / 1024);
 				hddFs[count].formatted = 1;
 
 				fileXioUmount("pfs0:");
@@ -306,7 +307,7 @@ int hddMakeFilesystem(int fsSizeMB, char *name, int type)
 	if(!hddStatusCurrent)
 		hddUpdateInfo();
 
-	if(fsSizeMB % 128)
+	if(fsSizeMB <= 0 || fsSizeMB % 128)
 		return -EINVAL;
 
 	switch(type)
@@ -332,15 +333,14 @@ int hddMakeFilesystem(int fsSizeMB, char *name, int type)
 	}
 
 	// Get index for max partition size
-	for(maxIndex = 0; maxIndex < 9; maxIndex++)
-		if((u32)(sizesMB[maxIndex]) == hddMaxPartitionSize)
-			break;
+	for(maxIndex = 8; maxIndex > 0 && (u32)(sizesMB[maxIndex]) > hddMaxPartitionSize; maxIndex--);
 
 	// Get index of size we will use to create main partition
 	for(useIndex = maxIndex; sizesMB[useIndex] > fsSizeMB; useIndex--);
 
-	for(partSize = sizesMB[useIndex]; useIndex >= 0; useIndex--,partSize = sizesMB[useIndex])
+	for(; useIndex >= 0; useIndex--)
 	{
+		partSize = sizesMB[useIndex];
 #ifdef DEBUG
 		printf(">>> Attempting to create main partition, size %d MB\n", partSize);
 #endif
@@ -404,9 +404,6 @@ int hddMakeFilesystem(int fsSizeMB, char *name, int type)
 			// If sub alloc fails due to size, we decrease size and try again.
 			// If we've run out of sizes, break the loop (give up)
 			useIndex--;
-			partSize = sizesMB[useIndex];
-			maxIndex = useIndex;
-
 			if(useIndex < 0)
 			{
 #ifdef DEBUG
@@ -414,6 +411,8 @@ int hddMakeFilesystem(int fsSizeMB, char *name, int type)
 #endif
 				break;
 			}
+			partSize = sizesMB[useIndex];
+			maxIndex = useIndex;
 #ifdef DEBUG
 			printf(">>> Subpartition alloc FAILED! Trying with size of %d MB\n", partSize);
 #endif
@@ -434,6 +433,8 @@ int hddMakeFilesystem(int fsSizeMB, char *name, int type)
 #ifdef DEBUG
 			printf(">>> Unknown error while creating sub: %d\n", retVal);
 #endif
+			// Nothing was added: do not count it, stop here.
+			break;
 		}
 
 		fsSizeLeft -= sizesMB[useIndex];
@@ -482,13 +483,11 @@ int hddExpandFilesystem(t_hddFilesystem *fs, int extraMB)
 	if(!hddStatusCurrent)
 		hddUpdateInfo();
 
-	if(extraMB % 128)
+	if(extraMB <= 0 || extraMB % 128)
 		return -EINVAL;
 
 	// Get index for max partition size
-	for(maxIndex = 0; maxIndex < 9; maxIndex++)
-		if((u32)(sizesMB[maxIndex]) == hddMaxPartitionSize)
-			break;
+	for(maxIndex = 8; maxIndex > 0 && (u32)(sizesMB[maxIndex]) > hddMaxPartitionSize; maxIndex--);
 
 	// Get index of size we will use to create new subs
 	for(useIndex = maxIndex; sizesMB[useIndex] > extraMB; useIndex--);
@@ -526,9 +525,6 @@ int hddExpandFilesystem(t_hddFilesystem *fs, int extraMB)
 			// If sub alloc fails due to size, we decrease size and try again.
 			// If we've run out of sizes, break the loop (give up)
 			useIndex--;
-			partSize = sizesMB[useIndex];
-			maxIndex = useIndex;
-
 			if(useIndex < 0)
 			{
 #ifdef DEBUG
@@ -536,6 +532,8 @@ int hddExpandFilesystem(t_hddFilesystem *fs, int extraMB)
 #endif
 				break;
 			}
+			partSize = sizesMB[useIndex];
+			maxIndex = useIndex;
 #ifdef DEBUG
 			printf(">>> Subpartition alloc FAILED! Trying with size of %d MB\n", partSize);
 #endif
@@ -556,6 +554,8 @@ int hddExpandFilesystem(t_hddFilesystem *fs, int extraMB)
 #ifdef DEBUG
 			printf(">>> Unknown error while creating sub: %d\n", retVal);
 #endif
+			// Nothing was added: do not count it, stop here.
+			break;
 		}
 
 		fsSizeLeft -= sizesMB[useIndex];

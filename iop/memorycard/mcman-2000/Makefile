@@ -6,12 +6,13 @@
 # Licenced under Academic Free License version 2.0
 # Review ps2sdk README & LICENSE files for further details.
 
-IOP_BIN_ALTNAMES =
+IOP_BIN_ALTNAMES = 
 
-IOP_SRC_DIR = $(PS2SDKSRC)/iop/input/padman/src/
+IOP_SRC_DIR = $(PS2SDKSRC)/iop/memorycard/mcman/src/
+IOP_INC_DIR = $(PS2SDKSRC)/iop/memorycard/mcman/include/
 
-IOP_BIN ?= padman-1400.irx
+IOP_BIN ?= mcman-2000.irx
 
-PADMAN_BUILDING_XPADMAN_V2 ?= 0
+MCMAN_BUILDING_XMCMAN_V2 ?= 1
 
-include $(PS2SDKSRC)/iop/input/padman/Makefile
+include $(PS2SDKSRC)/iop/memorycard/mcman/Makefile

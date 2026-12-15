@@ -311,11 +311,12 @@ int _start(int argc, char *argv[])
         Official adaptors appear to have a 0x0001 set for this register, but not compatibles.
         While official I/O to this register are 8-bit, some compatibles have a 0x01 for the lower 8-bits,
         but the upper 8-bits contain some random value. Hence perform a 16-bit read instead. */
-    if (SPD_REG16(0x20) != 1) {
-        ata_gamestar_workaround = 1;
+    ata_gamestar_workaround = (SPD_REG16(0x20) != 1) ? 1 : 0;
+    if (ata_gamestar_workaround) {
         M_PRINTF("Compatible adaptor detected.\n");
-    } else {
-        ata_gamestar_workaround = 0;
+        /* Reportedly, some compatible adapters output more than SPD_CAPS_SMAP | SPD_CAPS_ATA | SPD_CAPS_UART in the SPD_R_REV_3 register. */
+        /* https://github.com/regttycomit/PS2_CXD9731_HDD_ADAPTOR/blob/7a6d058019f932eb701ced3bddca6c7eda498b50/hdl/chip.v#L506 */
+        ata_dvrp_workaround = 0;
     }
 #endif
 #endif
@@ -507,6 +508,18 @@ static int ata_device_select(int device)
     return ata_wait_bus_busy();
 }
 
+static int g_atad_search_command = 0;
+static int g_atad_search_type = 0;
+
+/* Export 20 */
+int ata_set_command_type(int command, int type)
+{
+    g_atad_search_command = command;
+    g_atad_search_type = type;
+
+    return 0;
+}
+
 /* Export 6 */
 /*
     28-bit LBA:
@@ -562,6 +575,10 @@ int sceAtaExecCmd(void *buf, u32 blkcount, u16 feature, u16 nsector, u16 sector,
             break;
         }
     }
+
+    // Unofficial: allow overriding the command type if not handled in table
+    if (!type && searchcmd == g_atad_search_command)
+        type = g_atad_search_type;
 
     if (!(atad_cmd_state.type = type & 0x7F)) // Non-SONY: ignore the 48-bit LBA flag.
         return ATA_RES_ERR_CMD;
@@ -1026,12 +1043,14 @@ int ata_device_sector_io64(int device, void *buf, u64 lba, u32 nsectors, int dir
     USE_SPD_REGS;
     int res = 0, retries;
     u16 sector, lcyl, hcyl, select, command, len;
+    u32 chunk;
 
     while (res == 0 && nsectors > 0) {
 
         if (atad_devinfo[device].lba48 && (ata_dvrp_workaround ? (lba >= atad_devinfo[device].total_sectors) : 1)) {
             /* Setup for 48-bit LBA.  */
-            len = (u16)((nsectors > 65536) ? 65536 : nsectors); /* 0 means 65536 in LBA48 */
+            chunk = (nsectors > 65536) ? 65536 : nsectors;
+            len   = (u16)chunk; /* 0 means 65536 in the LBA48 sector count register. */
 
             /* Combine bits 24-31 and bits 0-7 of lba into sector.  */
             sector = ((lba >> 16) & 0xff00) | (lba & 0xff);
@@ -1043,7 +1062,8 @@ int ata_device_sector_io64(int device, void *buf, u64 lba, u32 nsectors, int dir
             command = (dir == 1) ? ATA_C_WRITE_DMA_EXT : ATA_C_READ_DMA_EXT;
         } else {
             /* Setup for 28-bit LBA.  */
-            len    = (nsectors > 256) ? 256 : nsectors;
+            chunk  = (nsectors > 256) ? 256 : nsectors;
+            len    = (u16)chunk;
             sector = lba & 0xff;
             lcyl   = (lba >> 8) & 0xff;
             hcyl   = (lba >> 16) & 0xff;
@@ -1062,7 +1082,7 @@ int ata_device_sector_io64(int device, void *buf, u64 lba, u32 nsectors, int dir
 #endif
 #endif
 
-            if ((res = sceAtaExecCmd(buf, len, 0, len, sector, lcyl, hcyl, select, command)) != 0)
+            if ((res = sceAtaExecCmd(buf, chunk, 0, len, sector, lcyl, hcyl, select, command)) != 0)
                 break;
 
 #ifdef ATA_USE_DEV9
@@ -1084,9 +1104,9 @@ int ata_device_sector_io64(int device, void *buf, u64 lba, u32 nsectors, int dir
                 break;
         }
 
-        buf = (void *)((u8 *)buf + len * 512);
-        lba += len;
-        nsectors -= len;
+        buf = (void *)((u8 *)buf + chunk * 512);
+        lba += chunk;
+        nsectors -= chunk;
     }
 
     return res;
@@ -1327,10 +1347,22 @@ static int ata_init_devices(ata_devinfo_t *devinfo)
             /* If this device is emulated through the DVRP, use the non-48-bit LBA size.  */
             if (ata_dvrp_workaround) {
                 devinfo[i].total_sectors = total_sectors_nonlba48;
+                /* Check for "PS2LBA48" magic in reserved words 121-124 */
+                /* PS2 area size is still stored in the 28-bit LBA size */
+                if (ata_param[121] == 0x4456 &&
+                    ata_param[122] == 0x524c &&
+                    ata_param[123] == 0x4241 &&
+                    ata_param[124] == 0x3438) {
+                    M_PRINTF("LBA48-capable DVRP firmware detected, disabling the workaround\n");
+                    ata_dvrp_workaround = 0;
+                    devinfo[i].total_sectors_lba48 = total_sectors_nonlba48;
+                } else {
+                    devinfo[i].total_sectors_lba48 = total_sectors_lba48;
+                }
             } else {
                 devinfo[i].total_sectors = total_sectors_lba48;
+                devinfo[i].total_sectors_lba48 = total_sectors_lba48;
             }
-            devinfo[i].total_sectors_lba48 = total_sectors_lba48;
         } else {
             devinfo[i].total_sectors       = total_sectors_nonlba48;
             devinfo[i].total_sectors_lba48 = total_sectors_nonlba48;

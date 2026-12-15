@@ -1,3 +1,4 @@
+#include <sysclib.h>
 #include <bdm.h>
 #include <stdint.h>
 #include <thevent.h>
@@ -577,6 +578,11 @@ static int spisd_write_multi_end()
  * BDM interface:
  * - BDM -> "spisd" library
  */
+/* DMA and reverse_buffer work on words: a buffer that is not word aligned
+ * (FatFs passes the caller's, at any offset) goes a sector at a time through
+ * this one */
+static uint32_t bounce[SECTOR_SIZE / 4];
+
 int spisd_read(struct block_device *bd, uint64_t sector, void *buffer, uint16_t count)
 {
     uint16_t sectors_left = count;
@@ -587,6 +593,16 @@ int spisd_read(struct block_device *bd, uint64_t sector, void *buffer, uint16_t 
 
     if (count == 0)
         return 0;
+
+    if ((uint32_t)buffer & 3) {
+        uint16_t i;
+        for (i = 0; i < count; i++) {
+            if (spisd_read(bd, sector + i, bounce, 1) != 1)
+                break;
+            memcpy((uint8_t *)buffer + i * SECTOR_SIZE, bounce, SECTOR_SIZE);
+        }
+        return i;
+    }
 
     M_DEBUG("%s: sector %i, count: %i \n", __FUNCTION__, (u32)sector, count);
 
@@ -608,6 +624,7 @@ int spisd_read(struct block_device *bd, uint64_t sector, void *buffer, uint16_t 
         /* fail condition */
         if (sectors_left > 0) {
             buffer = (uint8_t *)buffer + (results * 512);
+            sector += results;
             M_DEBUG("ERROR: failed to read all sectors, read:%i, abort:%i\n", sectors_left, cmd.abort);
 
             if (cmd.abort == CMD_ABORT_NO_READ_TOKEN) {
@@ -642,6 +659,16 @@ int spisd_write(struct block_device *bd, uint64_t sector, const void *buffer, ui
     if (count == 0)
         return 0;
 
+    if ((uint32_t)buffer & 3) {
+        uint16_t i;
+        for (i = 0; i < count; i++) {
+            memcpy(bounce, (const uint8_t *)buffer + i * SECTOR_SIZE, SECTOR_SIZE);
+            if (spisd_write(bd, sector + i, bounce, 1) != 1)
+                break;
+        }
+        return i;
+    }
+
     M_DEBUG("%s: sector %i, count: %i \n", __FUNCTION__, (u32)sector, count);
 
     /* recast */
@@ -655,7 +682,7 @@ int spisd_write(struct block_device *bd, uint64_t sector, const void *buffer, ui
     while (sectors_left > 0 && retries < MAX_RETRIES) {
 
         /* issue CMD25 to begin transfer */
-        results = spisd_write_multi_begin(sector, count);
+        results = spisd_write_multi_begin((uint32_t)sector, sectors_left);
         if (results != SPISD_RESULT_OK) {
             M_DEBUG("ERROR: failed to start multi-block write\n");
             break;
@@ -668,6 +695,7 @@ int spisd_write(struct block_device *bd, uint64_t sector, const void *buffer, ui
         /* fail condition */
         if (sectors_left > 0) {
             write_buffer = (uint8_t *)write_buffer + (results * 512); /* update buffer for next attempt */
+            sector += results;
             M_DEBUG("ERROR: failed to write all sectors, wrote: %i\n", results);
         }
 

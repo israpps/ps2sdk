@@ -14,7 +14,20 @@ static int ram_dma_xfer(acDmaT dma, int intr, acDmaOp op);
 static void ram_dma_done(acDmaT dma);
 static void ram_dma_error(acDmaT dma, int intr, acDmaState state, int result);
 
-static acUint32 Ram_limits[] = {0x2000000, 0x4000000, 0x4000000};
+static acUint32 Ram_limits[] = {
+#ifdef ALLOW_128MB_ACRAM
+#define MAX_BANK 4
+    0x2000000,
+    0x4000000,
+    0x6000000,
+    0x8000000,
+#else
+#define MAX_BANK 3
+    0x2000000,
+    0x4000000,
+    0x4000000
+#endif
+};
 static const acDmaOpsData ops_22 = {&ram_dma_xfer, &ram_dma_done, &ram_dma_error};
 static struct ram_softc Ramc;
 
@@ -44,7 +57,7 @@ static int ram_dma_xfer(acDmaT dma, int intr, acDmaOp op)
 		if ( dmatmp->addr < Ram_limits[v5] )
 			break;
 		v5 = ++i;
-		if ( (unsigned int)i >= 3 )
+		if ( (unsigned int)i > MAX_BANK )
 		{
 			bank = -14;
 			break;
@@ -130,7 +143,7 @@ static int ram_dma_request(struct ram_softc *ramc, acRamT ram)
 		acRamAddr addr;
 
 		dma = acDmaSetup(&ramc->dma, (acDmaOpsData *)&ops_22, 7, 64, output);
-		CancelWakeupThread(0);
+		CancelWakeupThread(TH_SELF);
 		ret = acDmaRequest(dma);
 		if ( ret < 0 )
 			break;
@@ -360,7 +373,7 @@ int acRamModuleStart(int argc, char **argv)
 		--retry;
 	}
 	*((volatile acUint16 *)0xB4640000) = 0;
-	ChangeThreadPriority(0, 123);
+	ChangeThreadPriority(TH_SELF, 123);
 	USec2SysClock(0x411Bu, &v16);
 	Ramc.refresh = v16.lo;
 	ret = SetAlarm(&v16, ram_refresh, &Ramc);

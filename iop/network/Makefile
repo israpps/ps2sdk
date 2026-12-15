@@ -7,6 +7,8 @@
 # Review ps2sdk README & LICENSE files for further details.
 
 SUBDIRS = \
+	an986 \
+	an986-uepcb \
 	netcnf \
 	netcnfif \
 	netman \

@@ -449,7 +449,10 @@ int getdents(int fd, void *dd_buf, int count)
 
 	read = 0;
 	dirp = (struct dirent *)dd_buf;
-
+    if (!__IS_FD_VALID(fd)) {
+		errno = EBADF;
+		return -1;
+    }
 	{
 		_libcglue_fdman_fd_info_t *fdinfo;
 
@@ -485,9 +488,26 @@ off_t _lseek(int fd, off_t offset, int whence)
 	_libcglue_fdman_fd_info_t *fdinfo;
 
 	fdinfo = &(__descriptormap[fd]->info);
-	if (fdinfo->ops == NULL || fdinfo->ops->lseek == NULL)
+	if (fdinfo->ops == NULL || (fdinfo->ops->lseek == NULL && fdinfo->ops->lseek64 == NULL))
 	{
 		errno = ENOSYS;
+		return -1;
+	}
+	// off_t is 64-bit, so use the 64-bit callback if there is one.
+	if (fdinfo->ops->lseek64 != NULL)
+	{
+		int64_t res;
+
+		res = fdinfo->ops->lseek64(fdinfo->userdata, offset, whence);
+		// Not every device supports 64-bit seeking (iomanX only supports it on IOP_DT_FSEXT devices),
+		// so fall back to the 32-bit callback only when the 64-bit one is unsupported (-EUNSUP); real lseek64 errors propagate.
+		if (res != -EUNSUP || fdinfo->ops->lseek == NULL)
+			return __transform64_errno(res);
+	}
+	// The 32-bit callback takes an int: do not silently truncate the offset.
+	if (offset < INT_MIN || offset > INT_MAX)
+	{
+		errno = EOVERFLOW;
 		return -1;
 	}
 	return __transform_errno(fdinfo->ops->lseek(fdinfo->userdata, offset, whence));
@@ -975,7 +995,14 @@ int truncate(const char *path, off_t length)
 
 	res = write(fd, &buff, length);
 	close(fd);
-	return res;
+	if (res < 0) {
+		return -1;
+    }
+	if (res != length) {
+		errno = EIO;
+		return -1;
+	}
+    return 0;
 }
 #endif
 
@@ -1437,7 +1464,7 @@ int _ps2sdk_ioctl2(int fd, int request, void *arg, unsigned int arglen, void *bu
 	{
 		return -EBADF;
 	}
-	if (fdinfo->ops == NULL || fdinfo->ops->ioctl == NULL)
+	if (fdinfo->ops == NULL || fdinfo->ops->ioctl2 == NULL)
 	{
 		return -ENOSYS;
 	}
@@ -1592,7 +1619,7 @@ int dup2(int oldfd, int newfd)
 	if (oldfd == newfd) {
 		return oldfd;
 	}
-	if (newfd < 0) {
+	if (newfd < 0 || newfd >= __FILENO_MAX) {
 		errno = EBADF;
 		return -1;
 	}

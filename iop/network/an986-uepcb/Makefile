@@ -2,17 +2,15 @@
 #  ____|   |    ____|   |        | |____|
 # |     ___|   |____ ___|    ____| |    \    PS2DEV Open Source Project.
 #-----------------------------------------------------------------------
-# Copyright 2001-2004, ps2dev - http://www.ps2dev.org
+# Copyright ps2dev - http://www.ps2dev.org
 # Licenced under Academic Free License version 2.0
 # Review ps2sdk README & LICENSE files for further details.
 
-IOP_BIN_ALTNAMES = 
+IOP_BIN_ALTNAMES =
 
-IOP_SRC_DIR = $(PS2SDKSRC)/iop/memorycard/mcman/src/
-IOP_INC_DIR = $(PS2SDKSRC)/iop/memorycard/mcman/include/
+IOP_SRC_DIR = $(PS2SDKSRC)/iop/network/an986/src/
+IOP_INC_DIR = $(PS2SDKSRC)/iop/network/an986/include/
 
-IOP_BIN ?= mcman-1400.irx
+AN986_UEPCB ?= 1
 
-MCMAN_BUILDING_XMCMAN_V2 ?= 0
-
-include $(PS2SDKSRC)/iop/memorycard/mcman/Makefile
+include $(PS2SDKSRC)/iop/network/an986/Makefile
